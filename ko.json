@@ -1,6 +1,6 @@
 {
   "schema": 1,
-  "revision": 5,
+  "revision": 6,
   "translations": {
     "PLAY": "플레이",
     "START": "시작",
@@ -659,7 +659,7 @@
     "INCOMING!": "날아온다!",
     "PUT ROUNDS ON THAT HOSTILE.": "저 적을 향해 사격하라!",
     "MOVING OUT": "출발합니다.",
-    "UNDER FIRE": "공격받고 있습니다!",
+    "UNDER FIRE": "공격받는 중",
     "TAKING FIRE": "공격받고 있습니다!",
     "MAN DOWN": "아군이 쓰러졌다!",
     "WE'RE PINNED DOWN": "꼼짝 못 하고 있습니다!",
@@ -778,6 +778,23 @@
     "ADVANCE": "전진",
     "STATE ON": "켜짐",
     "STATE OFF": "꺼짐",
-    "HUD DOWN": "제압 수"
+    "HUD DOWN": "제압 수",
+    "YOUR MEN": "병력 현황",
+    "FIGHTING": "전투 중",
+    "IN HULLS": "차량 탑승 중",
+    "HOME": "기지 대기",
+    "FALLEN": "전사",
+    "DIGGING": "굴착 중",
+    "INCOMING": "접근 중",
+    "RADIO REPORT": "보고하라.",
+    "RADIO I'M MOVING": "이동 중입니다!",
+    "RADIO ENEMY FRONT": "전방에 적!",
+    "RADIO REPORTING IN": "보고드립니다.",
+    "RADIO HIS FOB STANDS IN IT": "그 안에 적 전진기지가 있다.",
+    "RADIO COVER HIM! GET HIM OUT": "엄호해! 저 병사를 구해 내!",
+    "RADIO SUPPRESSING": "제압 사격 중!",
+    "RADIO ON ME": "내게 집결해!",
+    "RADIO UNDER FIRE": "공격받고 있습니다!",
+    "1 MAN": "1명"
   }
 }
