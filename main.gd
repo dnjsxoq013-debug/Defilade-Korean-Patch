@@ -65,6 +65,10 @@ func _translate(raw: String) -> String:
         return raw
     if words.has(token.to_upper()):
         return raw.replace(token, words[token.to_upper()])
+    if "·" in token:
+        var place = _place_tag(token)
+        if place != token:
+            return raw.replace(token,place)
     var lines = raw.split("\n")
     for i in lines.size():
         var m = parts.search(lines[i])
@@ -103,7 +107,8 @@ func _walk(n):
         _walk(child)
 
 func _watch(n):
-    if n is Label or n is Button or n is RichTextLabel:
+    _hud_watch(n)
+    if n is Label or n is Button or n is RichTextLabel or n is Label3D:
         tracked[n.get_instance_id()] = {"ref": weakref(n)}
 
 func _restore(n, state):
@@ -117,6 +122,11 @@ func _restore(n, state):
         return
     if n.text == state.output:
         n.text = state.source
+    if n is Label3D:
+        if n.font == korean:
+            n.font = state.previous
+        state.erase("source")
+        return
     if state.has("settings") and n is Label:
         if n.label_settings == state.local_settings:
             n.label_settings = state.settings
@@ -130,6 +140,7 @@ func _restore(n, state):
     state.erase("source")
 
 func _forget(n):
+    _hud_clear(n)
     var id = n.get_instance_id()
     if tracked.has(id):
         _restore(n, tracked[id])
@@ -138,6 +149,7 @@ func _forget(n):
 func _update_ui():
     if not active:
         return
+    _hud_refresh()
     for id in tracked.keys():
         var state = tracked.get(id)
         if state == null:
@@ -174,6 +186,11 @@ func _update_ui():
         var font_key = "normal_font" if n is RichTextLabel else "font"
         state.source = raw
         state.output = localized_text
+        if n is Label3D:
+            state.previous = n.font
+            n.font = korean
+            n.text = localized_text
+            continue
         state.key = font_key
         state.previous = n.get_theme_font(font_key) if n.has_theme_font_override(font_key) else null
         if n is Label and n.label_settings != null:
@@ -186,6 +203,11 @@ func _update_ui():
 
 func _mod_unload():
     active = false
+    for row in hud.values():
+        var target = row[0].get_ref()
+        if is_instance_valid(target):
+            _hud_clear(target)
+    hud.clear()
     if is_instance_valid(request):
         request.cancel_request()
         request.queue_free()
@@ -202,3 +224,278 @@ func _mod_unload():
             _restore(n, state)
     tracked.clear()
 
+var hud = {}
+var hud_tick = 0
+func _hud_watch(n):
+    if not n is Control or hud.has(n.get_instance_id()):
+        return
+    var kind = ""
+    if n.name == "WorldTags" and "_items" in n:
+        kind = "map"
+    elif n.name == "Stock" and "hits" in n and "supply" in n:
+        kind = "stock"
+    elif n.name == "FrontReserveChip" and "vm" in n:
+        kind = "reserve"
+    elif n.name == "FrontLineBar" and "vm" in n:
+        kind = "morale"
+    elif n.name == "Pause" and "paused" in n:
+        kind = "pause"
+    elif "lines" in n and n.get_script()!=null and n.get_script().resource_path=="" and not "guide" in n and n.lines is Array:
+        kind = "notices"
+    elif n.name == "Radio" and "net" in n:
+        kind = "radio"
+    elif n.tooltip_text.begins_with("Ping a spot"):
+        kind = "ping"
+    elif "tool" in n and "label" in n and "has_queue" in n:
+        kind = "tool"
+    elif "drawer" in n and "d" in n and "section" in n:
+        kind = "card"
+    elif "_heads" in n and "only_foot" in n:
+        kind = "drawer"
+    elif "count" in n and "open" in n and "hover" in n and n is not Button and n.get_parent() is VBoxContainer:
+        kind = "men"
+    if kind == "":
+        return
+    var ink = Node2D.new()
+    ink.name = "SSM_KO_Caption"
+    var cb = _hud_draw.bind(n,kind,ink)
+    hud[n.get_instance_id()] = [weakref(n),cb,kind,"",ink,n.tooltip_text]
+    if kind == "ping":
+        n.tooltip_text = _translate(n.tooltip_text)
+    ink.draw.connect(cb)
+    n.add_child.call_deferred(ink,false,Node.INTERNAL_MODE_BACK)
+    n.draw.connect(ink.queue_redraw)
+
+func _hud_clear(n):
+    var id = n.get_instance_id()
+    if not hud.has(id):
+        return
+    var slot = hud[id]
+    if slot[2] == "ping" and n.tooltip_text == _translate(slot[5]):
+        n.tooltip_text = slot[5]
+    var ink = slot[4]
+    if is_instance_valid(ink):
+        if n.draw.is_connected(ink.queue_redraw):
+            n.draw.disconnect(ink.queue_redraw)
+        ink.hide()
+        ink.queue_free()
+    n.queue_redraw()
+    hud.erase(id)
+
+func _caption(n,box,key,fs=10):
+    if not words.has(key):
+        return
+    var label = words[key]
+    var sz = fs
+    while sz > 8 and korean.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,sz).x > box.size.x-2:
+        sz -= 1
+    n.draw_rect(box,Color("242429"))
+    var baseline = box.position + Vector2(0,round((box.size.y + korean.get_ascent(sz) - korean.get_descent(sz))/2.0))
+    n.draw_string(korean,baseline,label,HORIZONTAL_ALIGNMENT_CENTER,box.size.x,sz,Color("f0efeb"))
+
+func _hud_draw(n,kind,ink):
+    if not active or not is_instance_valid(n):
+        return
+    var w = n.size.x
+    var h = n.size.y
+    match kind:
+        "map":
+            for item in n._items:
+                if not item is Dictionary or not item.get("p") is Vector2:
+                    continue
+                var lines = item.get("lines",[])
+                if lines.size()!=1 or lines[0].size()!=1 or lines[0][0].size()<1:
+                    continue
+                var raw = str(lines[0][0][0])
+                var label = _place_tag(raw)
+                if label == raw:
+                    continue
+                var pt = item.p.round()
+                var width = maxf(90,48+9*raw.get_slice("·",1).strip_edges().length())
+                var rect = Rect2(pt-Vector2(width/2,10),Vector2(width,20))
+                ink.draw_rect(rect,Color("242429"))
+                if item.get("bar") is Color and item.bar.a>0:
+                    ink.draw_rect(Rect2(rect.position,Vector2(3,20)),item.bar)
+                ink.draw_string(korean,rect.position+Vector2(0,14),label,HORIZONTAL_ALIGNMENT_CENTER,width,12,Color.WHITE)
+        "stock":
+            if typeof(n.hits) == TYPE_DICTIONARY:
+                for key in ["supply","men","army"]:
+                    var r = n.hits.get(StringName(key))
+                    if typeof(r) == TYPE_RECT2:
+                        _caption(ink,Rect2(r.position.x+4,r.end.y-15,min(52,r.size.x-5),14),key.to_upper())
+        "tool":
+            var key = str(n.label).replace("\n"," ").strip_edges().to_upper()
+            if w > 40 and h > 35:
+                var tall = key.length() > 12 or h < 60
+                var band = 27 if tall else 18
+                _caption(ink,Rect2(1,h-band,w-2,band-1),key,11)
+                if key == "TRENCH" and n.cost == 0:
+                    _caption(ink,Rect2(4,4,36,17),"FREE")
+        "card":
+            if typeof(n.d) == TYPE_DICTIONARY and w >= 50 and h >= 36:
+                var key = str(n.d.get("name","")).to_upper()
+                _caption(ink,Rect2(2,h-18,w-4,17),key,11)
+        "drawer":
+            if "console" in n and n.console:
+                _caption(ink,Rect2(12,9,38,17),"ARMY")
+            for head in n._heads:
+                if head is Array and head.size() >= 2:
+                    _caption(ink,Rect2(12,head[1]-10,66,14),str(head[0]).to_upper())
+        "reserve":
+            if n.vm is Dictionary and n.vm.get("units",-1) == 0:
+                _caption(ink,Rect2(8,6,58,18),"RESERVE")
+                _caption(ink,Rect2(w-58,6,50,18),"EMPTY")
+        "pause":
+            if w >= 90:
+                _caption(ink,Rect2(4,4,47,16),"RESUME" if n.paused else "PAUSE")
+        "ping":
+            _caption(ink,Rect2(21,4,39,16),"PING")
+        "notices":
+            if w==300 and h>=25:
+                for i in n.lines.size():
+                    var row = n.lines[n.lines.size()-1-i]
+                    if not row is Array or row.size()<3: continue
+                    var msg = _notice(str(row[1]),int(row[2]))
+                    if msg!="":
+                        var y = h-15-25*i
+                        var col = Color("f08075") if msg.begins_with("전사") else Color("ece6d3")
+                        ink.draw_rect(Rect2(2,y-10,282,20),Color("242429"))
+                        ink.draw_string(korean,Vector2(12,y+4),msg,HORIZONTAL_ALIGNMENT_LEFT,268,11,col)
+        "radio":
+            if str(n.net).to_upper()=="SQUADS" and w>=120:
+                _caption(ink,Rect2(22,4,51,18),"RADIO SQUADS")
+            if "said" in n and "_said_at" in n and "_life" in n and "who" in n and Time.get_ticks_msec()*0.001-n._said_at < n._life:
+                var line = _speech(str(n.said))
+                if line!="":
+                    var sender = str(n.who)
+                    for unit in ["RIFLE SQUAD","RECON SQUAD","SUPPORT SQUAD"]:
+                        if sender.begins_with(unit+" "):
+                            sender = sender.replace(unit,words.get(unit,unit))
+                    var full = sender+"   "+line
+                    var span = minf(725,maxf(215,24+8*(str(n.who).length()+str(n.said).length())))
+                    ink.draw_rect(Rect2(w+10,3,span,20),Color("242429"))
+                    ink.draw_string(korean,Vector2(w+20,17),full,HORIZONTAL_ALIGNMENT_LEFT,span-12,11,Color.WHITE)
+            if str(n.net).to_upper() == "COMMAND" and w >= 120:
+                _caption(ink,Rect2(22,4,61,18),"COMMAND")
+        "men":
+            if w >= 80 and h == 26:
+                _caption(ink,Rect2(31,4,31,18),"MEN")
+        "morale":
+            if n.vm is Dictionary and n._why == "" and float(n.vm.get("grace",0)) > 0 and w >= 800:
+                _caption(ink,Rect2(w/2-46,82,132,16),"BEFORE MORALE COUNTS")
+
+var place_cache = {}
+const VOWELS = {"a":0,"e":5,"i":20,"y":20,"o":8,"u":13,"ya":2,"yu":17,"ye":7,"yo":12}
+const INITIAL = {"b":7,"c":14,"ch":14,"d":3,"f":17,"g":0,"h":18,"kh":18,"k":15,"l":5,"m":6,"n":2,"p":17,"r":5,"s":9,"sh":9,"t":16,"v":7,"z":12,"zh":12,"ts":14,"j":12}
+const FINAL = {"n":4,"m":16,"l":8}
+
+func _place_tag(raw:String) -> String:
+    if raw.length()<4 or raw.length()>120 or raw[1]!=" " or not raw[0] in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+        return raw
+    var fields = raw.split("·")
+    if fields.size()<2 or fields[0].strip_edges().length()!=1:
+        return raw
+    var town = fields[1].strip_edges().to_upper()
+    if town.length()<3 or town.length()>28:
+        return raw
+    var ko = words.get(town,place_cache.get(town,""))
+    if ko == "":
+        for ch in town:
+            if not ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
+                return raw
+        if not town.ends_with("KA") and not town.ends_with("KE") and not town.ends_with("VE") and not town.ends_with("CHI") and not town.ends_with("KY") and not town.ends_with("NE") and not town.ends_with("IV") and not town.ends_with("Y") and not town.ends_with("TSI"):
+            return raw
+        ko = _sound(town.to_lower())
+        if ko == "":
+            return raw
+        place_cache[town] = ko
+    fields[1] = ko
+    for i in range(2,fields.size()):
+        var s = fields[i].strip_edges()
+        fields[i] = words.get(s.to_upper(),s)
+    fields[0] = raw[0]
+    return " · ".join(fields)
+
+func _sound(s:String) -> String:
+    var out = ""
+    while not s.is_empty():
+        var onset = 11
+        var pair = s.left(2)
+        if INITIAL.has(pair) or not VOWELS.has(s[0]):
+            var c = pair if INITIAL.has(pair) else s[0]
+            if not INITIAL.has(c): return ""
+            onset = INITIAL[c]
+            s = s.substr(c.length())
+        var vowel = 18
+        var v = s.left(2) if VOWELS.has(s.left(2)) else s.left(1)
+        var tail = 0
+        if VOWELS.has(v):
+            vowel = VOWELS[v]
+            s = s.substr(v.length())
+            if not s.is_empty() and FINAL.has(s[0]) and not VOWELS.has(s.substr(1,1)):
+                tail = FINAL[s[0]]
+                s = s.substr(1)
+        out += String.chr(44032+(onset*21+vowel)*28+tail)
+    return out
+
+func _hud_refresh():
+    hud_tick += 1
+    if hud_tick % 10 != 0:
+        return
+    for id in hud.keys():
+        var row = hud[id]
+        var n = row[0].get_ref()
+        if not is_instance_valid(n):
+            hud.erase(id)
+        elif n.is_visible_in_tree() and row[2] == "stock":
+            var sig = str(n.hits)
+            if sig != row[3]:
+                row[3] = sig
+                n.queue_redraw()
+
+
+func _speech(raw:String) -> String:
+    var k = raw.strip_edges().to_upper()
+    var drop_start = "A SUPPLY DROP IS COMING DOWN. +"
+    var drop_end = " SUPPLY TO WHOEVER HOLDS IT"
+    if k.begins_with(drop_start) and k.trim_suffix(".").ends_with(drop_end):
+        var amount = k.trim_suffix(".").trim_prefix(drop_start).trim_suffix(drop_end)
+        if amount.is_valid_int():
+            return words.get("RADIO DROP","").replace("{n}",amount)
+    var lead = "THEY'RE PINNED DOWN IN FRONT OF US, "
+    var phrase = "RADIO PINNED"
+    if k.begins_with("THEY'RE BREAKING IN FRONT OF US, "):
+        lead = "THEY'RE BREAKING IN FRONT OF US, "
+        phrase = "RADIO BREAKING"
+    var end = " OF THEM. SAY THE WORD AND WE'LL TAKE THEM"
+    if k.begins_with(lead) and k.trim_suffix(".").ends_with(end):
+        var count = k.trim_suffix(".").trim_prefix(lead).trim_suffix(end)
+        if count.is_valid_int():
+            return words.get(phrase,"").replace("{n}",count)
+    for key in [k,k.trim_suffix("!").trim_suffix("."),k.trim_suffix(".")+"!"]:
+        if words.has("RADIO "+key): return words["RADIO "+key]
+        if words.has(key): return words[key]
+    return ""
+
+func _notice(raw:String,code:int) -> String:
+    var a = raw.to_upper().replace("•","·").split("·")
+    var who = a[0].strip_edges()
+    var status = ""
+    if who=="PROMOTED" and a.size()>1:
+        status = "PROMOTED"
+        who = a[1].strip_edges()
+        a = PackedStringArray([who])
+    elif who.begins_with("KIA "):
+        status = "KIA"
+        who = who.substr(4).strip_edges()
+    elif code==1 and a.size()>1 and who.get_slice(" ",0) in ["PVT","PFC","CPL","SGT","SSG","LT","CPT"]:
+        status = "KIA"
+    if status=="": return ""
+    var rank = who.get_slice(" ",0)
+    if words.has(rank) and " " in who:
+        who = who.substr(rank.length()).strip_edges()+" "+words[rank]
+    var text = words.get(status,status)+"   "+who
+    if a.size()>1:
+        var role = a[1].strip_edges()
+        text += " · "+words.get(role,role)
+    return text
