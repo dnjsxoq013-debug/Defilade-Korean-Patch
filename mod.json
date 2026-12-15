@@ -1,0 +1,10 @@
+{
+  "id": "ssm_korean",
+  "name": "Defilade Korean UI",
+  "version": "0.5.0",
+  "author": "SSM",
+  "description": "In-game Korean UI translation",
+  "priority": 100,
+  "depends": [],
+  "entry": "main.gd"
+}
