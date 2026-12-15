@@ -230,7 +230,20 @@ func _hud_watch(n):
     if not n is Control or hud.has(n.get_instance_id()):
         return
     var kind = ""
-    if n.name == "WorldTags" and "_items" in n:
+    var sc = n.get_script()
+    if sc != null and sc.resource_path=="res://scripts/ui/command_strip.gd" and "_parts" in n:
+        kind = "orders"
+    elif sc != null and sc.resource_path=="res://scripts/ui/squad_deck.gd" and "_rparts" in n:
+        kind = "deck"
+    elif "_photo" in n and "_watch" in n and "vm" in n and sc!=null and sc.resource_path=="":
+        kind = "soldier"
+    elif sc != null and sc.resource_path=="res://scripts/ui/foot_bar.gd" and "_throws" in n:
+        kind = "foot"
+    elif "rank_w" in n and "head" in n and "rows" in n and "said" in n and "count" in n:
+        kind = "section"
+    elif sc != null and sc.resource_path=="" and "hot" in n and str(sc.get_script_constant_map().get("WORD","")).strip_edges().to_upper()=="CREATE SQUAD":
+        kind = "form"
+    elif n.name == "WorldTags" and "_items" in n:
         kind = "map"
     elif n.name == "Stock" and "hits" in n and "supply" in n:
         kind = "stock"
@@ -299,6 +312,59 @@ func _hud_draw(n,kind,ink):
     var w = n.size.x
     var h = n.size.y
     match kind:
+        "orders":
+            _command_labels(ink,n._parts)
+        "deck":
+            _command_labels(ink,n._rparts)
+            if w==362 and n.vm is Dictionary and n._rparts.size()>0:
+                if n._rparts[-1][0] in [19,20,21] and n._rparts[-1][1].end.x<185:
+                    _caption(ink,Rect2(190,n._rparts[-1][1].position.y+3,157,18),"DISBAND",11)
+                var ammo = n.vm.get("ammo",{})
+                if ammo is Dictionary and ammo.has("word"):
+                    _caption(ink,Rect2(5,n._ammo_y+4,39,15),"AMMO")
+                    _caption(ink,Rect2(187,n._ammo_y+4,110,15),str(ammo.word).to_upper())
+                if n._ord.size()==3 and n.vm.get("orders") is Dictionary:
+                    var toggles = [n.vm.orders.get("auto"),n.vm.orders.get("save"),n.vm.get("vision")]
+                    for j in 3:
+                        var box = n._ord[j]
+                        if not box is Rect2 or toggles[j]==null:continue
+                        var k = ["AUTO RE-ARM","PRESERVE AMMO","VISION"][j]
+                        ink.draw_rect(box,Color("242429"))
+                        ink.draw_string(korean,box.position+Vector2(1,11),words.get(k,k)+" "+words.get("STATE ON" if toggles[j] else "STATE OFF",""),HORIZONTAL_ALIGNMENT_LEFT,box.size.x,10,Color.WHITE)
+                for team in n._teams:
+                    if team is Array and team.size()>1 and team[0] in [0,1] and team[1] is Rect2:
+                        _caption(ink,team[1],"ALPHA" if team[0]==0 else "BRAVO")
+        "soldier":
+            if w==300 and h==205 and n.vm is Dictionary and n.vm.has("ladder") and n.vm.has("temper"):
+                var vm = n.vm
+                if vm.get("kicker",[]).size()==1:
+                    _caption(ink,Rect2(48,10,116,15),str(vm.kicker[0]).to_upper())
+                if vm.ladder.size()==5:
+                    for j in 5:
+                        _caption(ink,Rect2(7+62*j,85,34,15),str(vm.ladder[j]))
+                var rank = str(vm.get("rank","")).to_upper()
+                if rank in ["PRIVATE","PRIVATE FIRST CLASS","CORPORAL","SERGEANT","STAFF SERGEANT"]:
+                    var size_x = {"PRIVATE":55,"PRIVATE FIRST CLASS":142,"CORPORAL":74,"SERGEANT":72,"STAFF SERGEANT":110}[rank]
+                    _caption(ink,Rect2(49,47,size_x,17),"PVT" if rank=="PRIVATE" else rank)
+                if vm.get("stats",[]).size()>0 and vm.stats[0].size()>=2 and vm.stats[0][1]=="DOWN":
+                    _caption(ink,Rect2(12,128,46,15),"HUD DOWN")
+                _caption(ink,Rect2(226,113,61,15),str(vm.temper).to_upper())
+                _caption(ink,Rect2(235,128,51,15),"TEMPER")
+                _caption(ink,Rect2(24,148,79,17),str(vm.get("word","")).to_upper())
+                _caption(ink,Rect2(122,148,44,17),"VISION")
+                _caption(ink,Rect2(184,148,38,17),"STATS")
+                _caption(ink,Rect2(242,148,45,17),"WATCH")
+                _caption(ink,Rect2(20,174,93,18),"AUTO RE-ARM")
+                _caption(ink,Rect2(159,174,98,18),"PRESERVE AMMO")
+        "foot":
+            _command_labels(ink,n._throws)
+            if "_plays" in n and n._plays.size()==12 and n._plays[1] is Rect2:
+                _caption(ink,n._plays[1].grow(-4),"AUTO",9)
+        "form":
+            if w>=100 and h>=22:
+                _caption(ink,Rect2(21,4,w-24,h-8),"CREATE SQUAD",11)
+        "section":
+            _section_labels(n,ink)
         "map":
             for item in n._items:
                 if not item is Dictionary or not item.get("p") is Vector2:
@@ -499,3 +565,49 @@ func _notice(raw:String,code:int) -> String:
         var role = a[1].strip_edges()
         text += " · "+words.get(role,role)
     return text
+
+
+const COMMAND_KEYS = {11:"SMOKE",12:"GRENADE",90:"HUD ROCKET",15:"AUTO",16:"STAND",17:"CROUCH",18:"PRONE",24:"CLEAR BUILDING",25:"BLOW WALL",1:"SECURE",26:"BOUND",91:"TACTICAL RETREAT",19:"FIRE FREE",20:"RETURN FIRE",21:"HOLD FIRE",30:"POP SMOKE",31:"SHELL"}
+
+func _command_labels(ink,buttons):
+    if not buttons is Array: return
+    for entry in buttons:
+        if not entry is Array or entry.size()<2 or not entry[1] is Rect2: continue
+        var id = entry[0]
+        if not COMMAND_KEYS.has(id): continue
+        var r = entry[1]
+        var left = 2 if id in [24,25,1,26] and entry.size()>2 and entry[2]==3 else 22
+        var right = 22 if id in [15,16,19,20,21,91] else 2
+        var width = minf(r.size.x-left-right,118 if id==91 else 100)
+        if id in [11,12,90]:
+            left = 25
+            width = {11:48,12:60,90:51}[id]
+        if width>=25 and r.size.y>=18:
+            _caption(ink,Rect2(r.position+Vector2(left,3),Vector2(width,r.size.y-6)),COMMAND_KEYS[id],11)
+
+func _section_labels(n,ink):
+    var w = n.size.x
+    if w<175 or not n.rows is Array: return
+    var title = str(n.head).strip_edges().to_upper()
+    var num = title.trim_prefix("SECTION ")
+    if title.begins_with("SECTION ") and num.is_valid_int():
+        var label = words.get("SECTION NUMBER","").replace("{n}",num)
+        var count = words.get("MEN COUNT","").replace("{n}",str(n.count))
+        if label!="" and count!="":
+            ink.draw_rect(Rect2(9,8,118,16),Color("242429"))
+            ink.draw_string(korean,Vector2(14,20),label+"  |  "+count,HORIZONTAL_ALIGNMENT_LEFT,111,11,Color.WHITE)
+    var state = str(n.said).strip_edges().to_upper()
+    var span = minf(w-132,10+state.length()*7.6)
+    if span>18:
+        _caption(ink,Rect2(w-12-span,8,span,16),state,10)
+    for i in n.rows.size():
+        var row = n.rows[i]
+        var y = 40+i*20
+        if not row is Dictionary or y+8>n.size.y: break
+        var rank = str(row.get("rank","")).to_upper()
+        _caption(ink,Rect2(28,y-8,n.rank_w+4,16),rank,10)
+        var status = str(row.get("word","")).strip_edges().to_upper()
+        var room = w-48-(69+str(row.get("name","")).length()*8)
+        var width = minf(room,8+status.length()*7.8)
+        if width>=26:
+            _caption(ink,Rect2(w-47-width,y-8,width,16),status,10)
