@@ -231,7 +231,13 @@ func _hud_watch(n):
         return
     var kind = ""
     var sc = n.get_script()
-    if sc != null and sc.resource_path=="res://scripts/ui/command_strip.gd" and "_parts" in n:
+    if sc != null and sc.resource_path=="res://scripts/ui/front_gen_view.gd":
+        kind = "generator"
+    elif "page" in n and n.page is CanvasLayer and n.page.get_script()!=null and n.page.get_script().resource_path=="res://scripts/ui/campaign_page.gd":
+        kind = "warcard" if "id" in n else "campaign"
+    elif n is Button and "word" in n and n.word in ["START","BACK"] and ("chevron" in n or "primary" in n):
+        kind = "campaign_button"
+    elif sc != null and sc.resource_path=="res://scripts/ui/command_strip.gd" and "_parts" in n:
         kind = "orders"
     elif sc != null and sc.resource_path=="res://scripts/ui/squad_deck.gd" and "_rparts" in n:
         kind = "deck"
@@ -312,6 +318,18 @@ func _hud_draw(n,kind,ink):
     var w = n.size.x
     var h = n.size.y
     match kind:
+        "generator":
+            _generator(n,ink)
+        "campaign":
+            _campaign(n.page,ink)
+        "campaign_button":
+            _gt(ink,Rect2(19,5,w-25,h-10) if n.word=="BACK" else Rect2(w/2-37,h/2-10,61,20),n.word,13)
+        "warcard":
+            if n.id in ["war:carry","war:new"]:
+                var lines=n.page.card_words(n.id)
+                if lines.size()>0:_gt(ink,Rect2(6,h-24,92,19),lines[0],12)
+                if lines.size()>1 and str(lines[1]).begins_with("DAY "):
+                    _gt(ink,Rect2(7,24,48,14),str(lines[1]).substr(4)+"일차",10)
         "orders":
             _command_labels(ink,n._parts)
         "deck":
@@ -611,3 +629,68 @@ func _section_labels(n,ink):
         var width = minf(room,8+status.length()*7.8)
         if width>=26:
             _caption(ink,Rect2(w-47-width,y-8,width,16),status,10)
+
+func _gt(ink,b,t,fs=11,align=HORIZONTAL_ALIGNMENT_CENTER):
+    if t=="":return
+    var label=str(words.get("GEN "+t,t))
+    while fs>8 and korean.get_string_size(label,HORIZONTAL_ALIGNMENT_LEFT,-1,fs).x>b.size.x-3:fs-=1
+    ink.draw_rect(b,Color("111110"))
+    var pos=b.position+Vector2(0,round((b.size.y+korean.get_ascent(fs)-korean.get_descent(fs))/2))
+    ink.draw_string(korean,pos,label,align,b.size.x,fs,Color("eeeae3"))
+
+func _campaign(p,ink):
+    var x=p._panel.position.x
+    if p._title()=="MAP GENERATOR":
+        _gt(ink,Rect2(x-3,42,110,18),"FRONTLINES",12,HORIZONTAL_ALIGNMENT_LEFT)
+        _gt(ink,Rect2(x-3,64,300,34),"MAP GENERATOR",27,HORIZONTAL_ALIGNMENT_LEFT)
+    if p._rows_y.has("war"):
+        _gt(ink,Rect2(x+24,p._rows_y.war-13,64,18),"THE WAR")
+    var keys={"frontai:0":"ECHELON","frontai:1":"CLASSIC","fmode:0":"DEFAULT","fmode:1":"INFANTRY","tab:0":"PRE-MADE MAPS","tab:1":"MAP GENERATOR","side:0":"WEST","side:1":"EAST"}
+    for hit in p._hits:
+        var b=hit[0]
+        var k=hit[1]
+        if not keys.has(k):continue
+        var left=b.position.x
+        var y=b.position.y
+        if k.begins_with("side:"):
+            _gt(ink,Rect2(left+37,y+7,48,19),keys[k])
+        else:_gt(ink,b.grow_individual(-6,-4,-6,-5),keys[k],12)
+        if k=="frontai:0":_gt(ink,Rect2(left-1,y-27,106,18),"AI COMMANDER")
+        if k=="fmode:0":_gt(ink,Rect2(left-1,y-27,70,18),"THE MODE")
+        if k=="fmode:1" and not p._infantry():
+            _gt(ink,Rect2(b.end.x+13,y+11,400,18),"THE WHOLE WAR: ARMOUR, ARTILLERY, AIRCRAFT AND ANTI AIR",11,HORIZONTAL_ALIGNMENT_LEFT)
+        if k=="side:0":
+            _gt(ink,Rect2(left-1,y-27,73,18),"YOUR SIDE")
+            if p._side()==0 and p._gen_pick and not p._infantry():
+                _gt(ink,Rect2(left,y+45,184,14),"REGULARS IN CAMOUFLAGE",10,HORIZONTAL_ALIGNMENT_LEFT)
+                _gt(ink,Rect2(left,y+59,184,14),"WITH THE 2A7V, APC AND M2A3",10,HORIZONTAL_ALIGNMENT_LEFT)
+
+func _generator(n,ink):
+    var code=n.code_now()
+    if code=="" or n._hits.size()!=12:return
+    var mg=load("res://scripts/world/map_gen.gd")
+    var st=mg.from_code(code)
+    if st==null:return
+    var pv=load("res://scripts/ui/map_gen_preview.gd").of(code)
+    var x=n._hits[0][0].position.x
+    var place=str(pv.get("name","")).to_upper()
+    var ko=words.get("GEN "+place,_sound(place.to_lower()))
+    if ko!="":_gt(ink,Rect2(x-2,2,minf(maxf(160,place.length()*22),n.size.x-x),31),ko,24,HORIZONTAL_ALIGNMENT_LEFT)
+    var summary=[]
+    for bit in str(pv.get("line","")).split("·"):
+        var t=bit.strip_edges().to_upper()
+        var count=t.get_slice(" ",0)
+        var unit=t.get_slice(" ",1)
+        var labels={"CITY":"도시","CITIES":"도시","TOWN":"마을","TOWNS":"마을","RIVER":"강","RIVERS":"강","INDUSTRY":"공업 지대","WORKS":"공업 지대"}
+        summary.append(labels[unit]+" "+count+"개" if labels.has(unit) else words.get("GEN "+t,t.replace("KM","km")))
+    _gt(ink,Rect2(x,36,minf(maxf(260,str(pv.get("line","")).length()*7.5),n.size.x-x),18),"  ·  ".join(summary),11,HORIZONTAL_ALIGNMENT_LEFT)
+    var rows=n.parts()
+    for i in 11:
+        var b=rows[i+1][1]
+        var v=str(mg.row_value(st,i)).to_upper()
+        _gt(ink,Rect2(b.position.x+6,b.position.y+5,79,20),rows[i+1][0])
+        if not v.is_valid_int() and words.has("GEN "+v):
+            _gt(ink,Rect2(b.end.x-95,b.position.y+5,89,20),v,12,HORIZONTAL_ALIGNMENT_RIGHT)
+    _gt(ink,n.plate_rect().grow(-4),"NEW MAP",12)
+    var box=n.code_rect()
+    _gt(ink,Rect2(box.position-Vector2(1,2),Vector2(33,16)),"CODE",10)
