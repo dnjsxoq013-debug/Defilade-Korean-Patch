@@ -53,11 +53,50 @@ func _received(result, status, _headers, body):
     request.queue_free()
     if active and result == HTTPRequest.RESULT_SUCCESS and status == 200:
         if _load_data(JSON.parse_string(body.get_string_from_utf8()), true):
+            for id in hints.keys(): _hint_refresh(id)
             for state in tracked.values():
                 var n = state.ref.get_ref()
                 if is_instance_valid(n):
                     _restore(n,state)
                     state.erase("ignored")
+
+var metric = RegEx.new()
+var amount_first = RegEx.new()
+var counted = ["BASES SUPPLIED","BASES CUT OFF","BASES LOST","BASES CAPTURED","SOLDIERS REMAINING","MEN REMAINING","PLAYERS READY","PLAYERS CONNECTED","UNITS SELECTED","SQUADS SELECTED","UNITS REMAINING","SECONDS REMAINING","MINUTES REMAINING","DAYS REMAINING"]
+
+func _dynamic(text:String) -> String:
+    var key = text.to_upper()
+    var num = amount_first.search(key)
+    if num != null:
+        var suffix = num.get_string(2)
+        var value = num.get_string(1)
+        if suffix == "/MIN":
+            return "분당 " + value
+        var singular={"BASE":"BASES","MAN":"MEN","SOLDIER":"SOLDIERS","UNIT":"UNITS","SQUAD":"SQUADS","PLAYER":"PLAYERS","SECOND":"SECONDS","MINUTE":"MINUTES","DAY":"DAYS"}
+        var first=suffix.get_slice(" ",0)
+        if singular.has(first): suffix=singular[first]+suffix.substr(first.length())
+        if suffix in counted and words.has(suffix):
+            return value + words[suffix]
+    var m = metric.search(key)
+    if m != null:
+        var label = m.get_string(1).strip_edges()
+        var number = m.get_string(3)
+        if label == "DAY": return number+"일차"
+        if label == "TEAM": return number+"팀"
+        if words.has(label):
+            var unit = {"S":"초","SEC":"초","SECS":"초","MIN":"분","MINS":"분","M":"m","KM":"km","%":"%","":""}.get(m.get_string(4),"")
+            return words[label]+m.get_string(2)+number+unit
+    for sep in [" · "," | ","  •  "," — ",": "]:
+        if sep in text:
+            var fields = text.split(sep)
+            for j in fields.size():
+                var part = fields[j].strip_edges().to_upper()
+                if words.has(part) and not "{" in words[part]:
+                    fields[j] = words[part]
+                elif part != "" and fields[j].length()<text.length() and not ":" in part:
+                    fields[j] = _dynamic(fields[j])
+            return sep.join(fields)
+    return text
 
 func _translate(raw: String) -> String:
     var token = raw.strip_edges()
@@ -71,6 +110,13 @@ func _translate(raw: String) -> String:
             return raw.replace(token,place)
     var lines = raw.split("\n")
     for i in lines.size():
+        var plain = lines[i].strip_edges()
+        if plain.is_empty(): continue
+        var translated = words.get(plain.to_upper(), "")
+        if translated == "": translated = _dynamic(plain)
+        if translated != plain:
+            lines[i] = lines[i].replace(plain,translated)
+            continue
         var m = parts.search(lines[i])
         if m == null:
             continue
@@ -89,6 +135,8 @@ var tree_ref: SceneTree
 func _mod_init(api):
     tree_ref = Engine.get_main_loop() as SceneTree
     korean.font_names = PackedStringArray(["Malgun Gothic", "Noto Sans CJK KR"])
+    metric.compile(r"^([A-Z][A-Z .'-]*?)(\s*:\s*|\s+)([+-]?\d[\d.,:/]*)(?:\s*(S|SEC|SECS|MIN|MINS|M|KM|%))?$")
+    amount_first.compile(r"^([+-]?\d[\d,.]*)\s*([A-Z /]+)$")
     parts.compile(r"^(\s*(?:\[[^\]]{1,32}\]\s*|[•▶►»]\s*)*)(.+?)(\s*(?:\[/[^\]]+\]|\[[A-Za-z0-9+ ]+\]|\([A-Za-z0-9+ /%]+\)|[:：]\s*[\d.,/% :+-]*|\.{3}|…|\d+%?)*\s*)$")
     _load_data(JSON.parse_string(FileAccess.get_file_as_string(api.mod_dir.path_join("ko.json"))), false)
     if FileAccess.file_exists(CACHE):
@@ -106,8 +154,43 @@ func _walk(n):
     for child in n.get_children():
         _walk(child)
 
+var hints = {}
+
+func _hint_refresh(id):
+    var h = hints.get(id)
+    if h == null: return
+    var n = h.ref.get_ref()
+    if not is_instance_valid(n): return
+    for prop in h.props:
+        var original = n.get(prop)
+        if h.has(prop) and original == h[prop][1]:
+            if h[prop][2] == revision: continue
+            original = h[prop][0]
+        var output = _translate(original)
+        h[prop] = [original,output,revision]
+        if n.get(prop) != output: n.set(prop,output)
+
+func _hint_clear(id):
+    var h = hints.get(id)
+    if h == null: return
+    var n = h.ref.get_ref()
+    if is_instance_valid(n):
+        if n.mouse_entered.is_connected(h.cb): n.mouse_entered.disconnect(h.cb)
+        for prop in h.props:
+            if h.has(prop) and n.get(prop) == h[prop][1]: n.set(prop,h[prop][0])
+    hints.erase(id)
+
 func _watch(n):
     _hud_watch(n)
+    if n is Control and (not n.tooltip_text.is_empty() or n is BaseButton or n is LineEdit or n is TextEdit):
+        var id = n.get_instance_id()
+        if not hints.has(id):
+            var cb = _hint_refresh.bind(id)
+            var props = ["tooltip_text"]
+            if n is LineEdit or n is TextEdit: props.append("placeholder_text")
+            hints[id] = {"ref":weakref(n),"cb":cb,"props":props}
+            n.mouse_entered.connect(cb)
+            _hint_refresh(id)
     if n is Label or n is Button or n is RichTextLabel or n is Label3D:
         tracked[n.get_instance_id()] = {"ref": weakref(n)}
 
@@ -140,6 +223,7 @@ func _restore(n, state):
     state.erase("source")
 
 func _forget(n):
+    _hint_clear(n.get_instance_id())
     _hud_clear(n)
     var id = n.get_instance_id()
     if tracked.has(id):
@@ -203,6 +287,7 @@ func _update_ui():
 
 func _mod_unload():
     active = false
+    for id in hints.keys(): _hint_clear(id)
     for row in hud.values():
         var target = row[0].get_ref()
         if is_instance_valid(target):
@@ -279,8 +364,6 @@ func _hud_watch(n):
     ink.name = "SSM_KO_Caption"
     var cb = _hud_draw.bind(n,kind,ink)
     hud[n.get_instance_id()] = [weakref(n),cb,kind,"",ink,n.tooltip_text]
-    if kind == "ping":
-        n.tooltip_text = _translate(n.tooltip_text)
     ink.draw.connect(cb)
     n.add_child.call_deferred(ink,false,Node.INTERNAL_MODE_BACK)
     n.draw.connect(ink.queue_redraw)
@@ -290,8 +373,6 @@ func _hud_clear(n):
     if not hud.has(id):
         return
     var slot = hud[id]
-    if slot[2] == "ping" and n.tooltip_text == _translate(slot[5]):
-        n.tooltip_text = slot[5]
     var ink = slot[4]
     if is_instance_valid(ink):
         if n.draw.is_connected(ink.queue_redraw):
@@ -540,6 +621,7 @@ func _hud_refresh():
 
 func _speech(raw:String) -> String:
     var k = raw.strip_edges().to_upper()
+    k = " ".join(k.replace("’","'").split(" ",false))
     var drop_start = "A SUPPLY DROP IS COMING DOWN. +"
     var drop_end = " SUPPLY TO WHOEVER HOLDS IT"
     if k.begins_with(drop_start) and k.trim_suffix(".").ends_with(drop_end):
@@ -556,6 +638,8 @@ func _speech(raw:String) -> String:
         var count = k.trim_suffix(".").trim_prefix(lead).trim_suffix(end)
         if count.is_valid_int():
             return words.get(phrase,"").replace("{n}",count)
+    var bare=k.rstrip("!?., ")
+    if words.has("RADIO "+bare):return words["RADIO "+bare]
     for key in [k,k.trim_suffix("!").trim_suffix("."),k.trim_suffix(".")+"!"]:
         if words.has("RADIO "+key): return words["RADIO "+key]
         if words.has(key): return words[key]
@@ -574,7 +658,9 @@ func _notice(raw:String,code:int) -> String:
         who = who.substr(4).strip_edges()
     elif code==1 and a.size()>1 and who.get_slice(" ",0) in ["PVT","PFC","CPL","SGT","SSG","LT","CPT"]:
         status = "KIA"
-    if status=="": return ""
+    if status=="":
+        var display = _translate(raw)
+        return "" if display == raw else display
     var rank = who.get_slice(" ",0)
     if words.has(rank) and " " in who:
         who = who.substr(rank.length()).strip_edges()+" "+words[rank]
