@@ -77,6 +77,10 @@ func _dynamic(text:String) -> String:
         if singular.has(first): suffix=singular[first]+suffix.substr(first.length())
         if suffix in counted and words.has(suffix):
             return value + words[suffix]
+    if key.begins_with("SECTION ") and key.substr(8).is_valid_int():
+        return words.get("SECTION NUMBER","제{n}분대").replace("{n}",key.substr(8))
+    if num!=null and num.get_string(2) in ["MAN","MEN"]:
+        return num.get_string(1)+"명"
     var m = metric.search(key)
     if m != null:
         var label = m.get_string(1).strip_edges()
@@ -532,7 +536,7 @@ func _hud_draw(n,kind,ink):
             if "said" in n and "_said_at" in n and "_life" in n and "who" in n and Time.get_ticks_msec()*0.001-n._said_at < n._life:
                 var line = _speech(str(n.said))
                 if line!="":
-                    var sender = str(n.who)
+                    var sender = _person(str(n.who))
                     for unit in ["RIFLE SQUAD","RECON SQUAD","SUPPORT SQUAD"]:
                         if sender.begins_with(unit+" "):
                             sender = sender.replace(unit,words.get(unit,unit))
@@ -563,7 +567,7 @@ func _place_tag(raw:String) -> String:
     var town = fields[1].strip_edges().to_upper()
     if town.length()<3 or town.length()>28:
         return raw
-    var ko = words.get(town,place_cache.get(town,""))
+    var ko = words.get("GEN "+town,words.get(town,place_cache.get(town,"")))
     if ko == "":
         for ch in town:
             if not ch in "ABCDEFGHIJKLMNOPQRSTUVWXYZ":
@@ -645,6 +649,14 @@ func _speech(raw:String) -> String:
         if words.has(key): return words[key]
     return ""
 
+func _person(raw:String) -> String:
+    var t=raw.strip_edges().to_upper()
+    var rank=t.get_slice(" ",0)
+    if rank in ["PVT","PFC","CPL","SGT","SSG","LT","CPT"] and " " in t:
+        var last=t.substr(rank.length()).strip_edges()
+        return words.get("SURNAME "+last,last)+" "+words.get(rank,rank)
+    return words.get("SURNAME "+t,raw)
+
 func _notice(raw:String,code:int) -> String:
     var a = raw.to_upper().replace("•","·").split("·")
     var who = a[0].strip_edges()
@@ -661,13 +673,14 @@ func _notice(raw:String,code:int) -> String:
     if status=="":
         var display = _translate(raw)
         return "" if display == raw else display
-    var rank = who.get_slice(" ",0)
-    if words.has(rank) and " " in who:
-        who = who.substr(rank.length()).strip_edges()+" "+words[rank]
+    who = _person(who)
     var text = words.get(status,status)+"   "+who
     if a.size()>1:
         var role = a[1].strip_edges()
         text += " · "+words.get(role,role)
+    for i in range(2,a.size()):
+        var more=a[i].strip_edges()
+        if not more.is_empty():text+=" · "+_translate(more)
     return text
 
 
@@ -710,8 +723,13 @@ func _section_labels(n,ink):
         if not row is Dictionary or y+8>n.size.y: break
         var rank = str(row.get("rank","")).to_upper()
         _caption(ink,Rect2(28,y-8,n.rank_w+4,16),rank,10)
+        var surname=str(row.get("name","")).strip_edges().to_upper()
+        var start_x=32+n.rank_w
+        var name_width=6+surname.length()*9
+        if w>=260 and n.rank_w>0 and start_x+name_width<w-50 and words.has("SURNAME "+surname):
+            _caption(ink,Rect2(start_x,y-8,name_width,16),"SURNAME "+surname,11)
         var status = str(row.get("word","")).strip_edges().to_upper()
-        var room = w-48-(69+str(row.get("name","")).length()*8)
+        var room = w-48-maxf(start_x+name_width,69+surname.length()*8)
         var width = minf(room,8+status.length()*7.8)
         if width>=26:
             _caption(ink,Rect2(w-47-width,y-8,width,16),status,10)
@@ -760,7 +778,7 @@ func _generator(n,ink):
     var pv=load("res://scripts/ui/map_gen_preview.gd").of(code)
     var x=n._hits[0][0].position.x
     var place=str(pv.get("name","")).to_upper()
-    var ko=words.get("GEN "+place,_sound(place.to_lower()))
+    var ko=words.get("GEN "+place,words.get(place,_sound(place.to_lower())))
     if ko!="":_gt(ink,Rect2(x-2,2,minf(maxf(160,place.length()*22),n.size.x-x),31),ko,24,HORIZONTAL_ALIGNMENT_LEFT)
     var summary=[]
     for bit in str(pv.get("line","")).split("·"):

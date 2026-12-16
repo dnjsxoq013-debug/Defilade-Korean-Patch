@@ -1,5 +1,5 @@
 extends Node
-const BASE = 12
+const BASE = 13
 const ENDPOINT = "https://raw.githubusercontent.com/dnjsxoq013-debug/Defilade-Korean-Patch/main/update.json"
 const PUB = """-----BEGIN PUBLIC KEY-----
 MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAvqSswlCLDMlyyUiLYVcf
